@@ -9,7 +9,7 @@ pipeline {
         IMAGE      = "madhavan011/hr-guardrails:build-${BUILD_NUMBER}"
         DOCKERHUB  = credentials('dockerhub')
         GCP_KEY    = credentials('gcp-key')
-        PROJECT_ID = 'iron-helper-424102-v5'
+        PROJECT_ID = 'my-project-gcp-516211'
     }
 
     stages {
@@ -50,6 +50,11 @@ pipeline {
                 sh 'echo $DOCKERHUB_PSW | docker login -u $DOCKERHUB_USR --password-stdin'
                 sh 'docker push $IMAGE'
             }
+            post {
+                always {
+                    sh 'docker logout'
+                }
+            }
         }
 
         stage('Deploy') {
@@ -67,9 +72,6 @@ pipeline {
     }
 
     post {
-        always {
-            sh 'docker logout'
-        }
         success {
             echo "Live on Cloud Run: ${IMAGE}"
         }
