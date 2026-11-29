@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HR Assistant · Load Balancing</title>
+<style>
+@font-face { font-family: "Sora"; src: url("/static/fonts/sora-latin-400-normal.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Sora"; src: url("/static/fonts/sora-latin-800-normal.woff2") format("woff2"); font-weight: 800; }
+@font-face { font-family: "Space Mono"; src: url("/static/fonts/space-mono-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+:root { --navy: #0a1f44; --sky: #1aa3e8; --soft: #eaf6fe; --paper: #f4f8fc; --muted: #5b6b82; --line: rgba(10, 31, 68, .1); --red: #dc2626; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--navy); font-family: Sora, system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 18px 28px; background: #fff; border-bottom: 1px solid var(--line); }
+header img { height: 40px; }
+header h1 { margin: 0; font-size: 24px; font-weight: 800; }
+header h1 span { color: var(--sky); }
+.rev { margin-left: auto; font: 700 13px "Space Mono", monospace; background: var(--soft); color: var(--navy); border-radius: 20px; padding: 6px 14px; }
+main { max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; }
+.bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+button { font: 800 17px Sora, sans-serif; color: #fff; background: var(--navy); border: 0; border-radius: 14px; padding: 16px 28px; cursor: pointer; }
+button:hover { background: var(--sky); }
+button:disabled { background: var(--muted); cursor: wait; }
+.hint { color: var(--muted); font-size: 15px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin: 26px 0; }
+.stat { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; }
+.stat b { display: block; font-size: 34px; font-weight: 800; line-height: 1.1; }
+.stat span { font: 700 12px "Space Mono", monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.stat.boxes b { color: var(--sky); }
+.stat.bad b { color: var(--red); }
+#boxes { display: flex; flex-direction: column; gap: 12px; }
+.box { display: grid; grid-template-columns: 170px 1fr 70px; align-items: center; gap: 14px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; animation: pop .4s ease-out; }
+.box .name { font-weight: 800; font-size: 17px; }
+.box .name small { display: block; font: 700 12px "Space Mono", monospace; color: var(--muted); }
+.track { height: 22px; background: var(--soft); border-radius: 11px; overflow: hidden; }
+.fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--sky), var(--navy)); border-radius: 11px; transition: width .2s; }
+.count { text-align: right; font: 700 20px "Space Mono", monospace; }
+.empty { color: var(--muted); text-align: center; padding: 30px; border: 2px dashed var(--line); border-radius: 14px; }
+@keyframes pop { from { opacity: 0; transform: translateY(10px); } }
+@media (max-width: 560px) { .box { grid-template-columns: 1fr 60px; } .track { grid-column: 1 / -1; grid-row: 2; } }
+</style>
+</head>
+<body>
+<header>
+  <img src="/static/logo.png" alt="PROITBRIDGE">
+  <h1>Load Balancing <span>Live</span></h1>
+  <div class="rev" id="rev">revision: waiting</div>
+</header>
+<main>
+  <div class="bar">
+    <button id="send">Send 500 requests</button>
+    <div class="hint">50 at a time · each request takes about 1 second · every bar is one box (instance)</div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="sent">0</b><span>Sent</span></div>
+    <div class="stat"><b id="ok">0</b><span>Answered</span></div>
+    <div class="stat"><b id="fail">0</b><span>Failed</span></div>
+    <div class="stat boxes"><b id="count">0</b><span>Boxes</span></div>
+    <div class="stat"><b id="time">0.0s</b><span>Time</span></div>
+  </div>
+  <div id="boxes"><div class="empty">Click the button. Each box that answers gets its own bar.</div></div>
+</main>
+<script>
+const TOTAL = 500;
+const PARALLEL = 50;
+const $ = (id) => document.getElementById(id);
+let state = null;
+
+function draw() {
+  $("sent").textContent = state.sent;
+  $("ok").textContent = state.ok;
+  $("fail").textContent = state.fail;
+  $("fail").parentElement.classList.toggle("bad", state.fail > 0);
+  $("time").textContent = ((performance.now() - state.start) / 1000).toFixed(1) + "s";
+  const ids = Object.keys(state.boxes);
+  $("count").textContent = ids.length;
+  if (!ids.length) return;
+  const top = Math.max(...Object.values(state.boxes));
+  ids.forEach((id, i) => {
+    let row = document.getElementById("box-" + id);
+    if (!row) {
+      if (i === 0) $("boxes").innerHTML = "";
+      row = document.createElement("div");
+      row.className = "box";
+      row.id = "box-" + id;
+      row.innerHTML = '<div class="name">Box ' + (i + 1) + "<small>" + id + '</small></div><div class="track"><div class="fill"></div></div><div class="count">0</div>';
+      $("boxes").appendChild(row);
+    }
+    row.querySelector(".fill").style.width = (state.boxes[id] / top) * 100 + "%";
+    row.querySelector(".count").textContent = state.boxes[id];
+  });
+}
+
+async function one() {
+  state.sent++;
+  try {
+    const response = await fetch("/api/instance", { cache: "no-store", credentials: "omit" });
+    if (!response.ok) throw new Error(response.status);
+    const data = await response.json();
+    state.boxes[data.instance] = (state.boxes[data.instance] || 0) + 1;
+    $("rev").textContent = "revision: " + data.revision;
+    state.ok++;
+  } catch (error) {
+    state.fail++;
+  }
+  draw();
+}
+
+async function worker() {
+  while (state.sent < TOTAL) await one();
+}
+
+$("send").addEventListener("click", async () => {
+  $("send").disabled = true;
+  $("boxes").innerHTML = '<div class="empty">Sending…</div>';
+  state = { sent: 0, ok: 0, fail: 0, boxes: {}, start: performance.now() };
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
+  draw();
+  if (!state.ok) $("boxes").innerHTML = '<div class="empty">No box answered. This version has no /api/instance.</div>';
+  $("send").disabled = false;
+  $("send").textContent = "Send 500 more";
+});
+</script>
+</body>
+</html>
