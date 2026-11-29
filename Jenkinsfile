@@ -48,7 +48,9 @@ pipeline {
         stage('Push') {
             steps {
                 sh 'echo $DOCKERHUB_PSW | docker login -u $DOCKERHUB_USR --password-stdin'
-                sh 'docker push $IMAGE'
+                retry(3) {
+                    sh 'docker push $IMAGE'
+                }
             }
             post {
                 always {
