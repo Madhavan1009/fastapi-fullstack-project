@@ -1,6 +1,3 @@
-import asyncio
-import os
-import uuid
 import traceback
 from contextlib import asynccontextmanager
 
@@ -28,7 +25,6 @@ async def lifespan(app):
 
 app = FastAPI(title="PROITBRIDGE HR Assistant · Guardrails", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
-INSTANCE_ID = uuid.uuid4().hex[:6]
 
 
 class SignIn(BaseModel):
@@ -61,11 +57,6 @@ def home():
 @app.get("/api/status")
 def status():
     return {"has_api_key": has_api_key(), "model": MODEL}
-
-@app.get("/api/instance")
-async def instance():
-    await asyncio.sleep(1)
-    return {"revision": os.getenv("K_REVISION", "local"), "instance": INSTANCE_ID}
 
 
 @app.get("/api/users")
